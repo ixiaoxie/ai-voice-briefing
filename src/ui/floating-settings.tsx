@@ -1,9 +1,9 @@
-import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { playbackSpeeds, type PlaybackSpeed, type SavedSummary } from '../services/protocol';
+import type { PlaybackSpeed, SavedSummary } from '../services/protocol';
 import { HistoryPanel } from './history-panel';
 import { positionPlayer } from './floating-position';
-import { PlaybackIcon } from './playback-icon';
+import { SpeedSelect } from './playback-speed';
+import { PlaybackIcon, Waveform } from './playback-icon';
 import playerStyles from './floating-player.css?inline';
 
 export interface PlayerView {
@@ -25,37 +25,29 @@ interface Actions {
   clear: () => void;
 }
 
-function FloatingPlayer({ state, actions, settings, settingsOpen, grip }: {
+function FloatingPlayer({ state, actions, settings, settingsOpen, showHistory, togglePanel, grip }: {
   state: PlayerView; actions: Actions; settings: () => void; settingsOpen: boolean;
-  grip: ReturnType<typeof positionPlayer>;
+  showHistory: boolean; togglePanel: () => void; grip: ReturnType<typeof positionPlayer>;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const showHistory = expanded && !settingsOpen;
-  const historyLabel = showHistory ? '收起本会话总结' : '展开本会话总结';
+  const expanded = showHistory || settingsOpen;
+  const panelLabel = expanded ? '收起本会话总结' : '展开本会话总结';
+  const action = state.action ?? '播放';
   return <section className="player" aria-label="语音简报播放器">
-    <div className="dock">
-      <button className="grip" type="button" aria-label="移动播放器" title="拖动或用方向键移动，Home 恢复位置" {...grip}>
-        <span aria-hidden="true" />
+    <div className="dock" data-playing={action === '暂停'}>
+      <button className="grip" type="button" aria-label="移动播放器"
+        title={[state.title, state.message, '拖动或用方向键移动，Home 恢复位置'].filter(Boolean).join(' · ')} {...grip}>
+        <Waveform />
       </button>
-      <div className="controls">
-        {state.action && <button className="control main" type="button" onClick={actions.toggle}
-          aria-label={state.action} title={state.title ? state.action + ' · ' + state.title : state.action}><PlaybackIcon action={state.action} /></button>}
-        <select aria-label="播放速度" value={state.speed} onChange={event => actions.speed(Number(event.target.value) as PlaybackSpeed)}>
-          {playbackSpeeds.map(speed => <option key={speed} value={speed}>{speed.toFixed(1)}×</option>)}
-        </select>
-        <button className="control archive-toggle" type="button" aria-label={historyLabel}
-          data-notice={Boolean(state.message) && !showHistory} aria-description={!showHistory ? state.message : undefined}
-          aria-expanded={showHistory} title={!showHistory && state.message ? state.message : historyLabel} onClick={() => {
-            if (settingsOpen) { settings(); setExpanded(true); } else setExpanded(!expanded);
-          }}><span aria-hidden="true">{showHistory ? '›' : '≡'}</span></button>
-        <button className="control" type="button" aria-label="语音简报设置" aria-expanded={settingsOpen} title="语音简报设置" onClick={settings}>
-          <span aria-hidden="true">⚙</span>
-        </button>
-      </div>
+      <button className="control main" type="button" onClick={actions.toggle} disabled={!state.action}
+        aria-label={action} title={state.title ? action + ' · ' + state.title : action}><PlaybackIcon action={action} /></button>
+      <SpeedSelect speed={state.speed} change={actions.speed} />
+      <button className="control archive-toggle" type="button" aria-label={panelLabel}
+        data-notice={Boolean(state.message) && !showHistory} aria-description={!showHistory ? state.message : undefined}
+        aria-expanded={expanded} title={panelLabel} onClick={togglePanel}><span className="chevron" aria-hidden="true" /></button>
     </div>
     {showHistory && <div className="archive">
       <HistoryPanel key={state.sessionId} records={state.records} activeId={state.activeId} action={state.action}
-        play={actions.play} remove={actions.remove} clear={actions.clear} />
+        settings={settings} play={actions.play} remove={actions.remove} clear={actions.clear} />
       {state.message && <p className="notice" role="status">{state.message}</p>}
     </div>}
   </section>;
@@ -74,22 +66,38 @@ export function mountSettings(actions: Actions) {
   const grip = positionPlayer(host);
   let frame: HTMLIFrameElement | undefined;
   let state: PlayerView = { sessionId: '', speed: 1, records: [] };
-  const render = () => root.render(<FloatingPlayer state={state} actions={actions} settings={toggle} settingsOpen={Boolean(frame)} grip={grip} />);
-  function toggle() {
-    if (frame) {
-      frame.remove();
-      frame = undefined;
-      actions.preview(false);
-    } else {
-      frame = document.createElement('iframe');
-      frame.title = '语音简报设置';
-      frame.src = chrome.runtime.getURL('settings.html');
-      frame.allow = 'autoplay';
-      shadow.append(frame);
-    }
+  let expanded = false;
+  const render = () => root.render(<FloatingPlayer state={state} actions={actions}
+    settings={openSettings} settingsOpen={Boolean(frame)} showHistory={expanded && !frame}
+    togglePanel={togglePanel} grip={grip} />);
+  function closeSettings() {
+    if (!frame) return;
+    frame.remove();
+    frame = undefined;
+    actions.preview(false);
+  }
+  function openHistory() {
+    closeSettings();
+    expanded = true;
     render();
   }
-  host.addEventListener('keydown', event => { if (frame && event.key === 'Escape') toggle(); });
+  function openSettings() {
+    if (frame) return;
+    frame = document.createElement('iframe');
+    frame.title = '语音简报设置';
+    frame.src = chrome.runtime.getURL('settings.html');
+    frame.allow = 'autoplay';
+    shadow.append(frame);
+    render();
+  }
+  function togglePanel() {
+    if (expanded || frame) {
+      closeSettings();
+      expanded = false;
+      render();
+    } else openHistory();
+  }
+  host.addEventListener('keydown', event => { if (frame && event.key === 'Escape') openHistory(); });
   const extensionOrigin = chrome.runtime.getURL('').replace(/\/$/, '');
   window.addEventListener('message', event => {
     if (frame && event.source === frame.contentWindow && event.origin === extensionOrigin &&
@@ -98,5 +106,5 @@ export function mountSettings(actions: Actions) {
     }
   });
   render();
-  return { update(next: PlayerView) { state = next; render(); } };
+  return { openHistory, openSettings, update(next: PlayerView) { state = next; render(); } };
 }

@@ -5,10 +5,17 @@ export function localChineseVoice() {
     ?? window.speechSynthesis?.getVoices().find(voice => voice.localService && /^zh([_-]|$)/i.test(voice.lang));
 }
 
+export interface PlaybackProgress {
+  elapsed: number;
+  duration: number;
+  fraction: number;
+}
+
 export interface Player {
   pause(): void;
   resume(): void;
   stop(): void;
+  progress?(): PlaybackProgress;
   setSpeed?(speed: PlaybackSpeed): void;
 }
 
@@ -48,7 +55,18 @@ export function playBriefing(text: string, events: Events, speed: PlaybackSpeed 
   const synth = window.speechSynthesis;
   const chunks = speechChunks(text);
   let index = 0;
+  const weights = chunks.map(chunk => Array.from(chunk).length / 4);
+  const remaining = new Array<number>(weights.length + 1);
+  remaining[weights.length] = 0;
+  for (let i = weights.length - 1; i >= 0; i--) remaining[i] = remaining[i + 1] + weights[i];
+  let elapsed = 0;
+  let segmentElapsed = 0;
+  let segmentStart: number | undefined;
+  const segmentTime = () => segmentElapsed + (segmentStart === undefined ? 0 : (performance.now() - segmentStart) / 1000);
+  const freeze = () => { segmentElapsed = segmentTime(); segmentStart = undefined; };
+  let started = false;
   let rate = speed;
+  let segmentRate = rate;
   let current: SpeechSynthesisUtterance | undefined;
   const detach = () => {
     if (!current) return false;
@@ -66,12 +84,22 @@ export function playBriefing(text: string, events: Events, speed: PlaybackSpeed 
     if (index >= chunks.length) { end(); return; }
     const utterance = new SpeechSynthesisUtterance(chunks[index]);
     current = utterance;
+    segmentRate = rate;
     utterance.rate = rate;
     utterance.voice = voice;
     utterance.lang = voice.lang;
-    utterance.onstart = () => { if (current === utterance) start(); };
+    utterance.onstart = () => {
+      if (current !== utterance) return;
+      started = true;
+      if (!paused) segmentStart = performance.now();
+      start();
+    };
     utterance.onend = () => {
       if (current !== utterance) return;
+      elapsed += segmentTime();
+      segmentElapsed = 0;
+      segmentStart = undefined;
+      started = false;
       detach();
       index++;
       speak();
@@ -86,9 +114,10 @@ export function playBriefing(text: string, events: Events, speed: PlaybackSpeed 
   };
   speak();
   return {
-    pause() { paused = true; if (current) { clearTimeout(timer); synth.pause(); } },
+    pause() { freeze(); paused = true; if (current) { clearTimeout(timer); synth.pause(); } },
     resume() {
       paused = false;
+      if (started) segmentStart = performance.now();
       // cancel() leaves the synthesis engine paused even after dropping its utterance.
       synth.resume();
       if (!current) speak();
@@ -97,6 +126,14 @@ export function playBriefing(text: string, events: Events, speed: PlaybackSpeed 
       // The engine fixes the rate when it starts an utterance.
       // Let it finish so a rate change never rewinds the spoken text.
       rate = next;
+    },
+    progress() {
+      if (index >= chunks.length) return { elapsed, duration: elapsed, fraction: 1 };
+      const spoken = segmentTime();
+      const left = Math.max(.25, weights[index] / segmentRate - spoken);
+      const current = elapsed + spoken;
+      const duration = current + left + remaining[index + 1] / rate;
+      return { elapsed: current, duration, fraction: current / duration };
     },
     stop: close,
   };

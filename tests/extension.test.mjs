@@ -97,7 +97,7 @@ test('加载 MV3 服务和设置页，真实 content script 显示逐轮入口',
     const page = context.pages()[0];
     await page.goto('https://chatgpt.com/c/example');
     await button(page, '播放简报').waitFor();
-    await button(page, '语音简报设置').click();
+    await page.locator('ai-voice-briefing').getByRole('button', { name: '语音简报设置' }).click();
     const panel = page.frameLocator('iframe[title="语音简报设置"]');
     await panel.getByRole('button', { name: '保存设置' }).waitFor();
     await panel.locator('fieldset:enabled').waitFor();
@@ -113,7 +113,7 @@ test('加载 MV3 服务和设置页，真实 content script 显示逐轮入口',
         text:'本会话的旧版总结也可以回看。', savedAt: Date.now() };
       await chrome.storage.local.set({ summaryHistory: { example: [row], other: [{...row, text:'其他会话的总结' }] } });
     });
-    await button(page, '语音简报设置').click();
+    await page.getByRole('button', { name: '收起本会话总结' }).click();
     await page.reload();
     const dock = page.getByRole('region', { name: '语音简报播放器' });
     await dock.getByLabel('播放速度').selectOption('1.2');
@@ -269,9 +269,9 @@ test('打开再关闭浮动窗口，当前语音按已保存的速度继续播�
   const page = await fixture(t, { speed: 1.5 });
   await button(page, '播放简报').click();
   await button(page, '暂停').waitFor();
-  await button(page, '语音简报设置').click();
+  await page.locator('ai-voice-briefing').getByRole('button', { name: '语音简报设置' }).click();
   await button(page, '暂停').waitFor();
-  await button(page, '语音简报设置').click();
+  await page.getByRole('button', { name: '收起本会话总结' }).click();
   assert.equal(await page.evaluate(() => window.utterance.rate), 1.5);
   assert.equal(await page.evaluate(() => window.spoken.length), 1);
   assert.equal(await page.evaluate(() => window.stops), 0);
@@ -287,7 +287,7 @@ test('手动生成的总结可刷新复用，回复改版后独立生成', async
   await button(page, '播放简报').waitFor();
   const dock = page.getByRole('region', { name: '语音简报播放器' });
   await dock.getByRole('button', { name: '展开本会话总结' }).click();
-  await dock.getByRole('button', { name: '播放', exact: true }).click();
+  await dock.getByRole('region', { name: '本会话总结' }).getByRole('button', { name: '播放', exact: true }).click();
   await page.locator('ai-voice-briefing').getByText('简报：第一轮', { exact: true }).waitFor();
   await button(page, '暂停').waitFor();
   assert.deepEqual(await page.evaluate(() => window.requests), []);
@@ -299,6 +299,14 @@ test('手动生成的总结可刷新复用，回复改版后独立生成', async
   await page.locator('ai-voice-briefing').getByText('简报：新版回复', { exact: true }).waitFor();
   await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('saved-session-a') ?? '[]').length === 2);
   await dock.getByText('版本 2', { exact: true }).waitFor();
+  const older = dock.locator('li').filter({ hasText: '第一轮' });
+  await older.getByRole('button', { name: '播放', exact: true }).click();
+  const inline = page.locator('ai-voice-briefing');
+  await inline.getByText('简报：第一轮', { exact: true }).waitFor();
+  await inline.getByRole('button', { name: '暂停', exact: true }).click();
+  await dock.locator('.dock').getByRole('button', { name: '继续', exact: true }).click();
+  await page.evaluate(() => window.utterance.onend());
+  await inline.getByText('简报：新版回复', { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.requests), ['新版回复']);
 });
 
@@ -388,14 +396,55 @@ test('窄屏播放器避开 ChatGPT 输入框，拖动和输入框变高后仍�
   const pause = player.getByRole('button', { name: '暂停', exact: true });
   await pause.locator('.playback-icon.pause').waitFor();
   assert.equal(await player.getByText('第一轮', { exact: true }).count(), 0);
-  const settings = await player.getByRole('button', { name: '语音简报设置' }).boundingBox();
-  assert.ok(settings.x + settings.width <= 390);
   await pause.click();
   await player.getByRole('button', { name: '继续', exact: true }).locator('.playback-icon.play').waitFor();
   await player.getByRole('button', { name: '展开本会话总结' }).click();
+  await safe();
+  const settings = await player.getByRole('button', { name: '语音简报设置' }).boundingBox();
+  assert.ok(settings.x + settings.width <= 390);
   await player.locator('time[datetime]').waitFor();
   await player.getByText('第一轮', { exact: true }).waitFor();
   await page.evaluate(() => { document.querySelector('#test-compose').style.height = '235px'; });
   await safe();
   await page.locator('#prompt-textarea').fill('输入框仍可操作');
+});
+
+test('内嵌播放器位于反馈栏之前，并与胶囊同步倍速和历史轮次', async t => {
+  const page = await fixture(t, { body: turn('a', '第一轮。下一句。') + turn('b', '第二轮') });
+  const cards = page.locator('ai-voice-briefing');
+  const dock = page.getByRole('region', { name: '语音简报播放器' });
+  await button(page, '播放简报').nth(0).waitFor();
+  await page.evaluate(() => {
+    const reply = document.querySelector('[data-content-search-unit-key$=":assistant"]');
+    reply.insertAdjacentHTML('beforeend', '<div role="group"><button data-testid="good-response-turn-action-button">赞</button></div>');
+  });
+  await page.waitForFunction(() => {
+    const host = document.querySelector('ai-voice-briefing');
+    return host?.nextElementSibling?.matches('[role="group"]');
+  }, null, { timeout: 1500 });
+  await cards.nth(0).getByRole('button', { name: '播放简报' }).click();
+  const progress = cards.nth(0).getByRole('progressbar');
+  await page.waitForFunction(() => document.querySelector('ai-voice-briefing').shadowRoot.querySelector('progress').value > 0);
+  await dock.getByRole('button', { name: '暂停', exact: true }).click();
+  await cards.nth(0).getByRole('button', { name: '继续', exact: true }).waitFor();
+  const pausedProgress = await progress.getAttribute('value');
+  await page.waitForTimeout(300);
+  assert.equal(await progress.getAttribute('value'), pausedProgress);
+  await cards.nth(0).getByLabel('播放速度').selectOption('1.5');
+  assert.equal(await dock.getByLabel('播放速度').inputValue(), '1.5');
+  await dock.getByLabel('播放速度').selectOption('2');
+  assert.equal(await cards.nth(0).getByLabel('播放速度').inputValue(), '2');
+  await cards.nth(1).getByRole('button', { name: '播放简报' }).click();
+  await cards.nth(1).getByRole('button', { name: '历史记录' }).click();
+  const history = dock.getByRole('region', { name: '本会话总结' });
+  await history.locator('li').filter({ hasText: '第一轮' }).getByRole('button', { name: '播放', exact: true }).click();
+  await cards.nth(0).getByRole('button', { name: '暂停', exact: true }).waitFor();
+  assert.match(await dock.locator('.dock').getByRole('button', { name: '暂停', exact: true }).getAttribute('title'), /第一轮/);
+  await dock.getByRole('button', { name: '收起本会话总结' }).click();
+  await history.waitFor({ state: 'hidden' });
+  assert.equal(await dock.getByRole('button', { name: '语音简报设置' }).count(), 0);
+  await page.evaluate(() => { window.utterance.onend(); window.utterance.onend(); });
+  await cards.nth(0).getByText('已生成', { exact: true }).waitFor();
+  assert.equal(await progress.getAttribute('value'), '1');
+  assert.deepEqual(await page.evaluate(() => window.requests), ['第一轮。下一句。', '第二轮']);
 });

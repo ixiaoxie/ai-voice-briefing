@@ -7,10 +7,11 @@ const savedTime = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
-export function HistoryPanel({ records, activeId, action, play, remove, clear }: {
+export function HistoryPanel({ records, activeId, action, settings, play, remove, clear }: {
   records: SavedSummary[];
   activeId?: string;
   action?: string;
+  settings: () => void;
   play: (item: SavedSummary) => void;
   remove: (id: string) => void;
   clear: () => void;
@@ -24,7 +25,10 @@ export function HistoryPanel({ records, activeId, action, play, remove, clear }:
   });
   return <section className="history" aria-label="本会话总结">
     <header><strong>本会话总结</strong>
-      {!!records.length && <button type="button" onClick={() => setConfirm(true)}>清空本会话</button>}
+      <div className="header-actions">
+        {!!records.length && <button type="button" onClick={() => setConfirm(true)}>清空本会话</button>}
+        <button type="button" aria-label="语音简报设置" title="语音简报设置" onClick={settings}>⚙</button>
+      </div>
     </header>
     {confirm && <div className="confirm">
       <p>删除本会话的全部总结？</p>

@@ -8,6 +8,8 @@ const messageSelector = [authorSelector, ':is(article, section):is([data-turn="u
   pairedUserSelector, pairedAssistantSelector].join(', ');
 const contentSelector = '.markdown, .prose, [data-message-content]';
 
+const feedbackSelector = '[data-testid="turn-actions"], [data-testid="good-response-turn-action-button"], [data-testid="bad-response-turn-action-button"], [data-testid="copy-turn-action-button"]';
+
 const stopSelector = '[data-testid="stop-button"], button:is([aria-label="Stop generating"], [aria-label="Stop streaming"], [aria-label="停止生成"], [aria-label="停止"], [aria-label="Stop"])';
 
 export interface Reply {
@@ -114,11 +116,17 @@ export class ChatGPTMessages {
   }
 
   mountCard(reply: Reply, host: HTMLElement) {
-    if (reply.message.matches(pairedAssistantSelector)) {
-      // The surrounding virtualized turn clips siblings outside its measured content.
-      if (host.parentElement !== reply.message) reply.message.append(host);
-    } else if (host.previousElementSibling !== reply.container) {
-      reply.container.after(host);
+    const feedback = reply.container.querySelector<HTMLElement>(feedbackSelector);
+    if (feedback) {
+      const group = feedback.closest<HTMLElement>('[role="group"], [data-testid="turn-actions"]') ?? feedback.parentElement;
+      if (group && !group.contains(reply.message) && reply.container.contains(group)) {
+        // Keep the player in the reply's content column even when the action bar is its sibling.
+        if (!reply.message.contains(group)) {
+          if (host.parentElement !== reply.message || host.nextElementSibling) reply.message.append(host);
+        } else if (host.nextElementSibling !== group) group.before(host);
+        return;
+      }
     }
+    if (host.parentElement !== reply.message || host.nextElementSibling) reply.message.append(host);
   }
 }

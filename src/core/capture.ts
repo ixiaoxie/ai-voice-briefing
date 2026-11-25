@@ -1,5 +1,5 @@
 import { ChatGPTObserver } from '../adapters/chatgpt/observer';
-import { playBriefing, type Player } from './player';
+import { playBriefing, type PlaybackProgress, type Player } from './player';
 import { createCard, type CardState } from '../ui/briefing-card';
 import { mountSettings } from '../ui/floating-settings';
 import { isPlaybackSpeed, type PlaybackSpeed, type SavedSummary, type Summary } from '../services/protocol';
@@ -20,6 +20,8 @@ interface Job extends CardState {
   summary?: Summary;
   request?: string;
   archiveId?: string;
+  completed?: PlaybackProgress;
+  archivedReply?: { key: string; revision: number };
   saveError?: string;
 }
 
@@ -176,12 +178,17 @@ export class CaptureController {
       if (!entry) {
         const job = this.jobs.get(key);
         if (job?.source && this.adapter.messages.extract(reply) !== job.source) this.discard(job);
-        entry = { reply, view: createCard(() => this.select(reply.message)) };
+        entry = { reply, view: createCard({
+          select: () => this.select(reply.message),
+          speed: speed => this.setSpeed(speed),
+          history: () => this.panel?.openHistory(),
+          settings: () => this.panel?.openSettings(),
+        }) };
         this.cards.set(reply.message, entry);
       }
       entry.reply = reply;
       this.adapter.messages.mountCard(reply, entry.view.host);
-      entry.view.render(this.jobs.get(key) ?? { phase: 'idle' });
+      this.renderCard(entry, this.active?.job ?? this.last ?? this.queue[0]);
       const userKey = this.adapter.messages.userKey(reply.user);
       const eligible = this.liveAnswers.has(key) || this.liveUsers.has(userKey);
       if (eligible && !this.automaticAttempts.has(key)) {
@@ -199,7 +206,7 @@ export class CaptureController {
     this.refresh();
     const entry = this.cards.get(message);
     if (!entry || clicked !== entry) return;
-    const job = this.jobs.get(keyOf(entry.reply));
+    const job = this.visibleJob(entry.reply);
     if (job && this.active?.job === job) {
       this.togglePlayer();
       return;
@@ -367,12 +374,12 @@ export class CaptureController {
     if (!this.stored.has(item.id) && !this.local.has(item.id)) return;
     let job = [...this.jobs.values()].find(entry => entry.archiveId === item.id);
     if (job && this.active?.job === job) { this.togglePlayer(); return; }
+    const match = [...this.cards.values()].find(({ reply }) =>
+      reply.turnId === item.turnId && reply.assistantMessageId === item.assistantId);
     if (!job) {
       // A saved version may be older than the reply with the same DOM IDs.
       let key = 'archive:' + item.id;
       let source: string | undefined;
-      const match = [...this.cards.values()].find(({ reply }) =>
-        reply.turnId === item.turnId && reply.assistantMessageId === item.assistantId);
       if (match) {
         const text = this.adapter.messages.extract(match.reply);
         if (await digest(text).catch(() => '') === item.fingerprint && this.cards.get(match.reply.message) === match) {
@@ -387,6 +394,9 @@ export class CaptureController {
       job = { key, source, phase: 'idle', archiveId: item.id,
         summary: { text: item.text, title: item.title } };
       this.jobs.set(job.key, job);
+    }
+    if (job.key.startsWith('archive:') && match && this.cards.get(match.reply.message) === match) {
+      job.archivedReply = { key: keyOf(match.reply), revision: match.reply.revision };
     }
     this.cancelPlayback();
     this.schedulePlayback(job, true);
@@ -430,8 +440,27 @@ export class CaptureController {
     });
   }
 
+  private visibleJob(reply: ReadyReply) {
+    const key = keyOf(reply);
+    const playing = this.active?.job;
+    if (playing?.archivedReply?.key === key && playing.archivedReply.revision === reply.revision) return playing;
+    return this.jobs.get(key);
+  }
+
+  private renderCard({ reply, view }: Entry, selected?: Job) {
+    const job = this.visibleJob(reply);
+    view.render({
+      ...(job ?? { phase: 'idle' }),
+      turn: reply.turnIndex,
+      current: Boolean(job && job === selected),
+      speed: this.speed,
+      progress: job ? () => this.active?.job === job ? this.active.player?.progress?.() : job.completed : undefined,
+    });
+  }
+
   private renderPlayer() {
     const job = this.active?.job ?? this.last ?? this.queue[0];
+    for (const entry of this.cards.values()) this.renderCard(entry, job);
     const actions: Partial<Record<CardState['phase'], string>> = {
       playing: '暂停', paused: '继续', ready: '重播', blocked: '点击播放', queued: '立即播放',
     };
@@ -452,6 +481,7 @@ export class CaptureController {
     const current: NonNullable<CaptureController['active']> = { job };
     this.active = current;
     this.last = job;
+    job.completed = undefined;
     this.change(job, 'starting');
     const finish = (phase: CardState['phase'], error?: string) => {
       if (this.active !== current) return;
@@ -462,7 +492,10 @@ export class CaptureController {
     try {
       current.player = playBriefing(job.summary.text, {
         start: () => { if (this.active === current) this.change(job, 'playing'); },
-        end: () => finish('ready'),
+        end: () => {
+          job.completed = current.player?.progress?.();
+          finish('ready');
+        },
         blocked: () => finish('blocked'),
         error: message => finish('error', message),
       }, this.speed);
@@ -472,7 +505,6 @@ export class CaptureController {
   private change(job: Job, phase: CardState['phase'], error?: string) {
     job.phase = phase;
     job.error = error;
-    for (const { reply, view } of this.cards.values()) if (keyOf(reply) === job.key) view.render(job);
     this.renderPlayer();
   }
 
@@ -495,7 +527,6 @@ export class CaptureController {
   private resetJobs() {
     this.queue = [];
     for (const job of this.jobs.values()) this.discard(job);
-    for (const { view } of this.cards.values()) view.render({ phase: 'idle' });
     this.renderPlayer();
   }
 }

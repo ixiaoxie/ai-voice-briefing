@@ -21,12 +21,20 @@
   box-shadow: 0 6px 20px #162a2322;
 }
 .dock {
-  display: flex; flex: none; flex-direction: column; align-items: center; gap: 3px;
-  width: var(--rail-width); padding: 3px;
+  display: flex; flex: none; flex-direction: column; align-items: center; gap: 4px;
+  width: var(--rail-width); padding: 6px 3px; border-radius: 999px;
 }
-.controls { display: flex; flex-direction: column; align-items: stretch; gap: 3px; width: 100%; }
-.controls > button, .controls > select { width: 100%; }
-.controls > select { appearance: none; padding-inline: 0; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.dock > button, .dock > select { border-radius: 999px; }
+.dock > select {
+  appearance: none; width: 36px; min-height: 25px; padding-inline: 0; text-align: center;
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.dock > .main { width: 36px; height: 36px; padding: 0; }
+.dock > .main:disabled { cursor: default; opacity: .55; }
+.dock > .archive-toggle { width: 32px; min-height: 26px; }
+.chevron { width: 6px; height: 6px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; transform: rotate(45deg); }
+[aria-expanded="true"] .chevron { transform: rotate(225deg); }
+.header-actions { display: flex; gap: 5px; }
 .archive, iframe {
   width: min(var(--panel-width), calc(var(--dock-safe-width, 100vw) - var(--rail-width) - var(--dock-gap)));
   max-height: var(--dock-safe-height, calc(100dvh - 24px));
@@ -47,8 +55,16 @@ button:focus-visible, select:focus-visible, summary:focus-visible, ul:focus-visi
 .main { background: var(--inset); }
 .grip { display: grid; place-items: center; width: 28px; flex: none; padding: 0; color: var(--muted);
   min-height: 24px; border-color: transparent; background: transparent; cursor: grab; touch-action: none; user-select: none; }
-.grip span { width: 10px; height: 15px; color: inherit;
-  background: radial-gradient(circle, currentColor 1.15px, transparent 1.4px) 0 0 / 5px 5px; }
+.waveform { display: inline-flex; gap: 2px; align-items: center; height: 16px; }
+.waveform i { width: 2px; height: 5px; border-radius: 2px; background: currentColor; }
+.waveform i:nth-child(2n) { height: 9px; }
+.waveform i:nth-child(3) { height: 13px; }
+[data-playing="true"] .grip { color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-playing="true"] .waveform i { animation: pulse .75s ease-in-out infinite alternate; }
+  [data-playing="true"] .waveform i:nth-child(2n) { animation-delay: -.35s; }
+  @keyframes pulse { to { transform: scaleY(.45); } }
+}
 :host([data-dragging]) .grip { cursor: grabbing; background: var(--inset); }
 .playback-icon { display: inline-block; width: 12px; height: 12px; }
 .playback-icon.play { background: currentColor; clip-path: polygon(12% 0, 95% 50%, 12% 100%); }
@@ -78,9 +94,7 @@ p { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .confirm p { flex-basis: 100%; }
 :host([data-short-dock]) { display: block; }
 :host([data-short-dock]) .player { flex-direction: column; align-items: end; }
-:host([data-short-dock]) .dock, :host([data-short-dock]) .controls { flex-direction: row; width: max-content; }
-:host([data-short-dock]) .controls > button { width: 32px; }
-:host([data-short-dock]) .controls > select { width: 42px; }
+:host([data-short-dock]) .dock { flex-direction: row; width: max-content; padding: 3px; }
 :host([data-short-dock]) .archive, :host([data-short-dock]) iframe {
   width: min(var(--panel-width), var(--dock-safe-width));
   max-height: max(0px, calc(var(--dock-safe-height) - 46px));

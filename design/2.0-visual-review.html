@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Voice Briefing 2.0 · 悬浮播放器设计评审</title>
+<style>
+* { box-sizing: border-box; }
+:root {
+  color-scheme: light;
+  --paper: #f5f3ee;
+  --porcelain: #fdfcf8;
+  --ink: #202823;
+  --muted: #5e6961;
+  --line: #dcded5;
+  --pine: #243e35;
+  --jade: #c7e1d4;
+  --mist: #e8ede6;
+  --focus: #316b56;
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+body { margin: 0; }
+main { width: min(1220px, 100%); margin: 0 auto; padding: 40px clamp(16px, 4vw, 44px) 52px; }
+h1, h2, h3, p { margin: 0; }
+button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+button:disabled { cursor: default; }
+[hidden] { display: none !important; }
+small { font-size: 12px; color: var(--muted); }
+.upper { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+.wordmark { display: flex; gap: 9px; align-items: center; font-weight: 700; font-size: 13px; letter-spacing: .025em; }
+.wordmark .signal { width: 24px; height: 24px; border: 1px solid #b7c9bd; border-radius: 8px; background: #e3ece4; color: var(--pine); }
+.intro { display: flex; gap: 20px; justify-content: space-between; align-items: end; padding: 28px 0 22px; }
+h1 { font-size: clamp(28px, 5vw, 53px); font-weight: 680; letter-spacing: -.065em; line-height: 1.14; }
+.intro p { color: var(--muted); margin-top: 11px; }
+.swatches { display: flex; flex: none; align-items: center; gap: 6px; padding: 5px; }
+.swatches span { width: 23px; height: 23px; border: 1px solid #222a2422; border-radius: 50%; background: var(--swatch); }
+.stage {
+  position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center;
+  min-height: 476px; padding: 35px 8% 33px 6%; border: 1px solid #b9c4b8; border-radius: 23px;
+  background: radial-gradient(ellipse at 80% 10%, #e7eee6 6%, transparent 66%),
+    radial-gradient(circle, #54695d35 1px, transparent 1.2px) 0 0 / 15px 15px, #c9d4c9;
+}
+.stage-note { position: absolute; bottom: 9px; left: 20px; color: #394f43; }
+.browser { width: 100%; min-height: 402px; border: 1px solid #aab7ad; border-radius: 17px; background: #f9faf5; box-shadow: 0 14px 34px #233b3020; overflow: hidden; }
+.browser-bar { display: flex; align-items: center; gap: 13px; height: 35px; border-bottom: 1px solid #dee3da; padding: 0 14px; background: #f1f3ee; }
+.chrome-dots { display: flex; gap: 4px; }
+.chrome-dots i { width: 6px; height: 6px; border-radius: 50%; background: #aebbb0; }
+.browser-body { display: grid; grid-template-columns: 113px 1fr; min-height: 365px; }
+.browser-rail { padding: 16px 14px; border-right: 1px solid #e1e5dc; background: #f1f4ee; }
+.browser-rail b { font-size: 11px; color: #52675a; }
+.placeholder { display: block; width: var(--length); height: 5px; margin: 11px 0; border-radius: 3px; background: #dce3db; }
+.chat { padding: 30px 27px 18px; display: flex; flex-direction: column; gap: 17px; min-width: 0; }
+.chat-body { width: min(100%, 370px); }
+.chat h2 { font-size: 18px; letter-spacing: -.035em; }
+.chat p { margin: 10px 0 12px; color: #59665e; font-size: 12px; max-width: 260px; }
+.user-turn { width: fit-content; max-width: 100%; background: #ebf0e9; padding: 8px 12px; border-radius: 12px 12px 3px 12px; color: #465a4c; font-size: 12px; margin-bottom: 20px; }
+.composer { border: 1px solid #dfe4dc; border-radius: 13px; margin-top: auto; padding: 9px 12px; font-size: 12px; color: #647167; }
+.fixture { display: flex; align-items: flex-start; gap: 10px; position: absolute; right: 5.5%; top: 77px; z-index: 1; max-width: calc(100% - 26px); }
+.dock { --focus: #afd8c4; display: grid; justify-items: center; gap: 5px; width: 57px; flex: 0 0 57px; padding: 8px 5px 6px; color: #edf4ef; background: linear-gradient(160deg, #32463d, #222f29 72%); border: 1px solid #17251f; border-radius: 20px; box-shadow: inset 0 1px #ffffff30, 0 9px 18px #1b302b3a; }
+.grip { display: grid; justify-items: center; align-items: center; width: 40px; height: 14px; cursor: grab; }
+.grip:active { cursor: grabbing; }
+.grip::before { content: ""; width: 15px; height: 3px; border-radius: 10px; background: #8ca096; }
+.icon-btn { position: relative; display: inline-grid; place-items: center; width: 36px; min-height: 36px; flex: 0 0 36px; padding: 0; border-radius: 10px; }
+.icon-btn:hover, .icon-btn[aria-expanded="true"] { background: #243e3510; }
+.dock .icon-btn:hover, .dock .icon-btn[aria-expanded="true"] { background: #f2fff322; }
+.dock .icon-btn { color: #d9e5dd; }
+.speed-trigger { font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 650; }
+.dock-rule { width: 24px; border-top: 1px solid #f2fff329; margin: 0; }
+.transport {
+  position: relative; display: inline-grid; place-items: center; flex: 0 0 43px; width: 43px; height: 43px;
+  padding: 0; border-radius: 50%; background: linear-gradient(145deg, #eff7ef, #bfddcb); color: #274438;
+  border: 1px solid #91b09e; box-shadow: inset 0 1px 0 #fff, 0 2px 4px #1c312c24;
+}
+.transport::before { position: absolute; inset: 3px; content: ""; border: 1px solid #31544426; border-radius: 50%; pointer-events: none; }
+.transport:hover { background: #e7f4e9; }
+.transport:active { transform: translateY(1px); }
+.transport[data-playing="true"] { background: linear-gradient(145deg, #d8edde, #a7cab7); }
+.transport.sample-focus { outline: 2px solid var(--focus); outline-offset: 3px; }
+.glyph { display: inline-block; position: relative; width: 16px; height: 16px; flex: 0 0 16px; color: inherit; }
+.play::before { content: ""; position: absolute; inset: 2px 2px 2px 4px; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.pause::before, .pause::after { content: ""; position: absolute; width: 3px; height: 12px; top: 2px; border-radius: 1.5px; background: currentColor; }
+.pause::before { left: 4px; }
+.pause::after { right: 4px; }
+.list::before { content: ""; position: absolute; width: 11px; height: 1.5px; left: 5px; top: 3px; background: currentColor; box-shadow: 0 4px currentColor, 0 8px currentColor; border-radius: 1px; }
+.list::after { content: ""; position: absolute; width: 2px; height: 2px; left: 0; top: 2.5px; background: currentColor; box-shadow: 0 4px currentColor, 0 8px currentColor; border-radius: 50%; }
+.tune { background: linear-gradient(currentColor,currentColor) center 4px / 15px 1.5px no-repeat, linear-gradient(currentColor,currentColor) center 11px / 15px 1.5px no-repeat; }
+.tune::before, .tune::after { content: ""; position: absolute; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.tune::before { top: 2px; left: 4px; }
+.tune::after { bottom: 2px; right: 4px; }
+.more::before { content: ""; position: absolute; width: 2px; height: 2px; left: 7px; top: 7px; border-radius: 50%; background: currentColor; box-shadow: -4px 0 currentColor, 4px 0 currentColor; }
+.close::before, .close::after { content: ""; position: absolute; top: 7px; left: 2px; width: 12px; height: 1.5px; border-radius: 1px; background: currentColor; transform: rotate(45deg); }
+.close::after { transform: rotate(-45deg); }
+.chevron::before { content: ""; position: absolute; top: 5px; left: 5px; width: 5px; height: 5px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+.signal { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 2px; color: inherit; }
+.signal i { display: block; width: 2px; height: var(--h); background: currentColor; border-radius: 2px; }
+.dock .signal { height: 18px; color: #b7d8c6; }
+.dock[data-playing="false"] .signal i { height: 3px; }
+.dock[data-playing="false"] .signal { color: #a4b8ac; }
+.panel { min-width: 0; width: min(326px, calc(100vw - 112px)); color: var(--ink); background: var(--porcelain); border: 1px solid #bdc9bf; border-radius: 18px; padding: 14px; box-shadow: 0 16px 36px #26372e28; }
+.panel-head, .line-up, .history, .setting-row { display: flex; align-items: center; gap: 8px; }
+.panel-head { justify-content: space-between; margin-bottom: 10px; }
+.panel-head h2 { font-size: 17px; line-height: 1.2; letter-spacing: -.04em; }
+.panel-head small { display: block; margin-top: 3px; }
+.panel-head .icon-btn { flex-basis: 28px; width: 28px; min-height: 28px; }
+.now { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 11px; border-radius: 13px; border: 1px solid #dce6dc; background: #edf2eb; margin-bottom: 11px; }
+.now b, .history b { display: block; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.now .signal { color: #4f7a65; }
+.now .signal[data-playing="false"] i { height: 3px; }
+.section-label { font-weight: 650; font-size: 11px; }
+.history { min-width: 0; gap: 7px; min-height: 42px; color: var(--ink); border-bottom: 1px solid #e8eae1; }
+.history:last-of-type { border: 0; }
+.history .icon-btn { flex: 0 0 28px; width: 28px; min-height: 28px; }
+.history .track { flex: 1; min-width: 0; }
+.history time { color: var(--muted); font-size: 11px; }
+.speed-popup { position: absolute; right: 64px; top: 89px; z-index: 2; display: grid; gap: 3px; width: 89px; padding: 6px; border: 1px solid #c7d0c6; border-radius: 12px; background: var(--porcelain); box-shadow: 0 8px 20px #26372e29; }
+.speed-popup button { text-align: left; border-radius: 7px; padding: 6px 9px; }
+.speed-popup button:hover, .speed-popup button[aria-pressed="true"] { background: var(--mist); color: var(--pine); }
+.segment { display: flex; gap: 3px; padding: 3px; border: 1px solid #e0e4da; background: #eef0e9; border-radius: 11px; margin: 7px 0; }
+.segment button { flex: 1; min-width: 0; min-height: 32px; border-radius: 8px; font-size: 12px; white-space: nowrap; padding: 0 6px; }
+.segment button[aria-pressed="true"] { font-weight: 650; background: var(--porcelain); border: 1px solid #dce1d7; box-shadow: 0 1px 3px #243e3513; }
+.setting-row { justify-content: space-between; min-height: 39px; border-bottom: 1px solid #e8eae1; }
+.setting-row b { font-size: 12px; }
+.setting-row small { display: inline-flex; align-items: center; gap: 4px; }
+.action { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 35px; border-radius: 999px; padding: 0 13px; font-weight: 650; font-size: 12px; color: #fbfffa; background: var(--pine); }
+.action:hover { background: #38584a; }
+.action:disabled { color: #53655a; background: #e8ebe4; }
+.action.secondary { color: #535a51; background: transparent; border: 1px solid #cbd4c8; }
+.action.secondary:hover { background: #edf1ea; }
+.panel .action { margin-top: 11px; }
+.review { margin-top: 27px; }
+.review-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.review-head h2 { font-size: 22px; letter-spacing: -.035em; }
+.samples { display: grid; grid-template-columns: 1.25fr .85fr; gap: 13px; }
+.tile { min-width: 0; border-radius: 16px; padding: 15px; border: 1px solid var(--line); background: var(--porcelain); }
+.tile h3 { font-size: 15px; margin-bottom: 11px; }
+.control-samples { display: flex; align-items: start; flex-wrap: wrap; gap: 13px; }
+.sample { min-width: 57px; display: grid; justify-items: center; gap: 7px; }
+.utility-preview { display: inline-flex; align-items: center; gap: 1px; color: #e8f0ea; background: #263a30; border-radius: 11px; padding: 1px 3px; }
+.utility-preview .icon-btn { color: inherit; }
+.brief { min-width: 0; border: 1px solid #dce4d9; background: #f5f8f2; border-radius: 11px; padding: 10px; }
+.brief p { font-size: 12px; margin: 7px 0; }
+.brief .signal { color: #497562; padding-right: 5px; }
+.brief .line-up { justify-content: space-between; }
+.brief .action { margin: 0; }
+.brief-list { display: grid; gap: 6px; }
+.tile details { margin-top: 8px; }
+.tile summary { font-size: 12px; color: var(--muted); cursor: pointer; }
+.tile details[open] summary { margin-bottom: 8px; }
+.status-note { margin-left: 7px; }
+@media (max-width: 760px) {
+  .stage { padding: 22px 9px 28px; }
+  .browser-body { grid-template-columns: 1fr; }
+  .browser-rail { display: none; }
+  .chat { padding: 21px 13px 12px; }
+  .fixture { top: 67px; right: 14px; gap: 6px; }
+  .samples { grid-template-columns: 1fr; }
+}
+@media (max-width: 430px) {
+  main { padding-top: 22px; }
+  .intro { align-items: start; }
+  .swatches { display: none; }
+  .panel { padding: 10px; width: min(278px, calc(100vw - 116px)); }
+  .now { padding: 7px; gap: 6px; grid-template-columns: auto minmax(0, 1fr); }
+  .now .signal { display: none; }
+  .browser { min-height: 430px; }
+  .browser-body { min-height: 394px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dock[data-playing="true"] .signal i { animation: sound .7s ease-in-out infinite alternate; }
+  .dock .signal i:nth-child(2) { animation-delay: -.27s; }
+  .dock .signal i:nth-child(3) { animation-delay: -.49s; }
+  .dock .signal i:nth-child(4) { animation-delay: -.10s; }
+  @keyframes sound { to { transform: scaleY(.42); } }
+}
+</style>
+</head>
+<body>
+<main>
+  <header class="upper">
+    <span class="wordmark"><span class="signal" aria-hidden="true"><i style="--h:6px"></i><i style="--h:12px"></i><i style="--h:9px"></i></span>AI Voice Briefing 2.0</span>
+    <small>第二轮设计评审</small>
+  </header>
+  <div class="intro">
+    <div><h1>悬浮播放器</h1><p>雾瓷、深松绿与灰薄荷。点按播放、倍速、历史和设置，查看控件状态。</p></div>
+    <div class="swatches" aria-label="雾瓷、灰薄荷和深松绿三种主色"><span style="--swatch:#fdfcf8"></span><span style="--swatch:#c7e1d4"></span><span style="--swatch:#243e35"></span></div>
+  </div>
+  <section class="stage" aria-label="悬浮播放器交互预览">
+    <div class="browser" aria-hidden="true">
+      <div class="browser-bar"><span class="chrome-dots"><i></i><i></i><i></i></span><small>对话页面</small></div>
+      <div class="browser-body">
+        <div class="browser-rail"><b>会话</b><i class="placeholder" style="--length:88%"></i><i class="placeholder" style="--length:70%"></i><i class="placeholder" style="--length:81%"></i></div>
+        <div class="chat">
+          <div class="chat-body">
+            <div class="user-turn">怎么把长回答变成可以听的简报？</div>
+            <h2>从提炼重点开始</h2>
+            <p>先抓住结论和下一步，把长回答压缩成几句适合直接听的内容。</p>
+            <i class="placeholder" style="--length:76%"></i><i class="placeholder" style="--length:60%"></i><i class="placeholder" style="--length:68%"></i>
+          </div>
+          <div class="composer">输入消息</div>
+        </div>
+      </div>
+    </div>
+    <div class="fixture">
+      <aside class="panel" id="history-panel" aria-label="播放与会话历史">
+        <div class="panel-head">
+          <div><h2>语音简报</h2><small data-mode-label>自动播报</small></div>
+          <button class="icon-btn" type="button" data-close aria-label="收起播放面板"><span class="glyph close" aria-hidden="true"></span></button>
+        </div>
+        <div class="now">
+          <button class="transport" type="button" data-toggle-play aria-label="暂停" data-playing="true"><span class="glyph pause" aria-hidden="true"></span></button>
+          <div><small data-play-status role="status">正在播报</small><b data-track-title>把长回答变成语音简报</b></div>
+          <span class="signal" data-panel-signal data-playing="true" aria-hidden="true"><i style="--h:5px"></i><i style="--h:10px"></i><i style="--h:14px"></i><i style="--h:8px"></i></span>
+        </div>
+        <small class="section-label">本会话简报</small>
+        <div class="history">
+          <button class="icon-btn" type="button" data-track="提炼重点的三个步骤" aria-label="播放提炼重点的三个步骤"><span class="glyph play" aria-hidden="true"></span></button>
+          <b class="track">提炼重点的三个步骤</b><time>14:23</time>
+        </div>
+        <div class="history">
+          <button class="icon-btn" type="button" data-track="选用自动播报还是逐轮点播" aria-label="播放选用自动播报还是逐轮点播"><span class="glyph play" aria-hidden="true"></span></button>
+          <b class="track">选用自动播报还是逐轮点播</b><time>14:18</time>
+        </div>
+      </aside>
+      <aside class="panel" id="settings-panel" aria-label="悬浮设置" hidden>
+        <div class="panel-head">
+          <div><h2>设置</h2></div>
+          <button class="icon-btn" type="button" data-close aria-label="收起设置"><span class="glyph close" aria-hidden="true"></span></button>
+        </div>
+        <b>播放方式</b>
+        <div class="segment" aria-label="播放方式">
+          <button type="button" data-mode="auto" aria-pressed="true">自动播报</button><button type="button" data-mode="manual" aria-pressed="false">逐轮点播</button>
+        </div>
+        <small>自动播报会将新回复的可见文字发送给所选摘要服务。</small>
+        <div class="setting-row"><b>摘要服务</b><small>DeepSeek API<span class="glyph chevron" aria-hidden="true"></span></small></div>
+        <div class="setting-row"><b>本机语音</b><small>中文语音<span class="glyph chevron" aria-hidden="true"></span></small></div>
+        <button type="button" class="action" data-save>保存设置</button><small class="status-note" data-save-status role="status"></small>
+      </aside>
+      <div class="dock" aria-label="悬浮控制条" data-playing="true">
+        <span class="grip" title="拖动手柄" aria-hidden="true"></span>
+        <span class="signal" aria-hidden="true"><i style="--h:4px"></i><i style="--h:9px"></i><i style="--h:14px"></i><i style="--h:7px"></i></span>
+        <button class="transport" type="button" data-toggle-play aria-label="暂停" data-playing="true"><span class="glyph pause" aria-hidden="true"></span></button>
+        <button class="icon-btn speed-trigger" type="button" id="speed-trigger" aria-expanded="false" aria-controls="speed-popup" aria-label="播放倍速，当前 1.2 倍">1.2×</button>
+        <hr class="dock-rule">
+        <button class="icon-btn" type="button" data-panel="history" aria-expanded="true" aria-controls="history-panel" aria-label="会话历史"><span class="glyph list" aria-hidden="true"></span></button>
+        <button class="icon-btn" type="button" data-panel="settings" aria-expanded="false" aria-controls="settings-panel" aria-label="设置"><span class="glyph tune" aria-hidden="true"></span></button>
+      </div>
+      <div class="speed-popup" id="speed-popup" aria-label="播放倍速" hidden>
+        <button type="button" data-speed="1.0" aria-pressed="false">1.0×</button><button type="button" data-speed="1.2" aria-pressed="true">1.2×</button>
+        <button type="button" data-speed="1.5" aria-pressed="false">1.5×</button><button type="button" data-speed="2.0" aria-pressed="false">2.0×</button>
+      </div>
+    </div>
+    <small class="stage-note">交互预览 · 示意对话</small>
+  </section>
+  <section class="review" aria-labelledby="review-title">
+    <div class="review-head"><h2 id="review-title">控件细审</h2><small>适用站点规划 · ChatGPT / DeepSeek / 千问 / Gemini</small></div>
+    <div class="samples">
+      <article class="tile">
+        <h3>播放键与辅助控件</h3>
+        <div class="control-samples">
+          <div class="sample"><button class="transport" type="button" aria-label="播放样式" disabled><span class="glyph play" aria-hidden="true"></span></button><small>播放</small></div>
+          <div class="sample"><button class="transport" type="button" aria-label="暂停样式" data-playing="true" disabled><span class="glyph pause" aria-hidden="true"></span></button><small>暂停</small></div>
+          <div class="sample"><button class="transport sample-focus" type="button" aria-label="键盘焦点样式" disabled><span class="glyph play" aria-hidden="true"></span></button><small>键盘焦点</small></div>
+          <div class="sample"><div class="utility-preview"><span class="icon-btn speed-trigger">1.2×</span><span class="icon-btn" role="img" aria-label="历史图标"><span class="glyph list" aria-hidden="true"></span></span><span class="icon-btn" role="img" aria-label="设置图标"><span class="glyph tune" aria-hidden="true"></span></span></div><small>倍速、历史、设置</small></div>
+        </div>
+      </article>
+      <article class="tile">
+        <h3>回复内简报卡</h3>
+        <div class="brief">
+          <div class="line-up"><strong><span class="signal" aria-hidden="true"><i style="--h:4px"></i><i style="--h:9px"></i><i style="--h:6px"></i></span>AI 简报</strong><small data-reply-status>已生成</small></div>
+          <p>先提炼结论和下一步，再生成适合听的短简报。</p>
+          <button class="action" type="button" data-reply-play><span class="glyph play" aria-hidden="true"></span><span>播放简报</span></button>
+        </div>
+        <details>
+          <summary>查看生成、手动播放和失败状态</summary>
+          <div class="brief-list">
+            <div class="brief"><small>生成中</small><p>正在提炼这条回复…</p></div>
+            <div class="brief"><small>需点击播放</small><p>浏览器需要你点击后才能播放。</p><span class="action">点击播放</span></div>
+            <div class="brief"><small>语音失败</small><p>简报文字已保留。</p><span class="action secondary">重试语音</span></div>
+          </div>
+        </details>
+      </article>
+    </div>
+  </section>
+</main>
+<script>
+const dock = document.querySelector('.dock');
+const panelSignal = document.querySelector('[data-panel-signal]');
+const nowTitle = document.querySelector('[data-track-title]');
+const playStatus = document.querySelector('[data-play-status]');
+const popup = document.querySelector('#speed-popup');
+const speedTrigger = document.querySelector('#speed-trigger');
+const panelButtons = [...document.querySelectorAll('[data-panel]')];
+const replyButton = document.querySelector('[data-reply-play]');
+const replyTitle = '从提炼重点开始';
+let playing = true;
+let activePanel = 'history';
+
+function setPlaying(value) {
+  playing = value;
+  dock.dataset.playing = value;
+  panelSignal.dataset.playing = value;
+  playStatus.textContent = value ? '正在播报' : '已暂停';
+  for (const button of document.querySelectorAll('[data-toggle-play]')) {
+    button.dataset.playing = value;
+    button.setAttribute('aria-label', value ? '暂停' : '继续播放');
+    button.firstElementChild.className = value ? 'glyph pause' : 'glyph play';
+  }
+  const replyPlaying = value && nowTitle.textContent === replyTitle;
+  document.querySelector('[data-reply-status]').textContent = replyPlaying ? '正在播报' : '已生成';
+  replyButton.firstElementChild.className = replyPlaying ? 'glyph pause' : 'glyph play';
+  replyButton.lastElementChild.textContent = replyPlaying ? '暂停简报' : '播放简报';
+}
+
+function showPanel(name) {
+  activePanel = name;
+  for (const button of panelButtons) {
+    const open = button.dataset.panel === name;
+    button.setAttribute('aria-expanded', open);
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !open;
+  }
+  toggleSpeed(false);
+}
+
+function toggleSpeed(open) {
+  popup.hidden = !open;
+  speedTrigger.setAttribute('aria-expanded', open);
+}
+
+for (const button of document.querySelectorAll('[data-toggle-play]')) {
+  button.addEventListener('click', () => setPlaying(!playing));
+}
+for (const button of document.querySelectorAll('[data-track]')) {
+  button.addEventListener('click', () => {
+    nowTitle.textContent = button.dataset.track;
+    setPlaying(true);
+  });
+}
+replyButton.addEventListener('click', () => {
+  const sameTrack = nowTitle.textContent === replyTitle;
+  nowTitle.textContent = replyTitle;
+  setPlaying(!(sameTrack && playing));
+});
+for (const button of panelButtons) {
+  button.addEventListener('click', () => showPanel(activePanel === button.dataset.panel ? '' : button.dataset.panel));
+}
+for (const button of document.querySelectorAll('[data-close]')) {
+  button.addEventListener('click', () => {
+    const opener = panelButtons.find(candidate => candidate.dataset.panel === activePanel);
+    showPanel('');
+    opener?.focus();
+  });
+}
+speedTrigger.addEventListener('click', () => {
+  toggleSpeed(popup.hidden);
+  if (!popup.hidden) popup.querySelector('[aria-pressed="true"]').focus();
+});
+const speedOptions = [...document.querySelectorAll('[data-speed]')];
+for (const option of speedOptions) {
+  option.addEventListener('click', () => {
+    speedTrigger.textContent = option.dataset.speed + '×';
+    speedTrigger.setAttribute('aria-label', '播放倍速，当前 ' + option.dataset.speed + ' 倍');
+    for (const item of speedOptions) item.setAttribute('aria-pressed', item === option);
+    toggleSpeed(false);
+    speedTrigger.focus();
+  });
+}
+document.addEventListener('click', event => {
+  if (!popup.hidden && !popup.contains(event.target) && !speedTrigger.contains(event.target)) toggleSpeed(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !popup.hidden) {
+    toggleSpeed(false);
+    speedTrigger.focus();
+  }
+});
+const modeButtons = [...document.querySelectorAll('[data-mode]')];
+const saveStatus = document.querySelector('[data-save-status]');
+for (const button of modeButtons) {
+  button.addEventListener('click', () => {
+    for (const item of modeButtons) item.setAttribute('aria-pressed', item === button);
+    saveStatus.textContent = '';
+  });
+}
+document.querySelector('[data-save]').addEventListener('click', () => {
+  document.querySelector('[data-mode-label]').textContent = document.querySelector('[data-mode][aria-pressed="true"]').textContent;
+  saveStatus.textContent = '预览中已应用';
+});
+</script>
+</body>
+</html>
