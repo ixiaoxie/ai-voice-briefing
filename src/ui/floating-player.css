@@ -5,7 +5,7 @@
   --surface: light-dark(#fbfdfa, #1e2924); --inset: light-dark(#eef5f0, #2a3b33);
   --ink: light-dark(#22332b, #edf5ef); --muted: light-dark(#616a67, #aeb7b2);
   --accent: light-dark(#16624d, #a3e1c9); --line: light-dark(#d2e2d9, #42574a);
-  --rail-width: 46px; --panel-width: 344px; --dock-gap: 6px;
+  --rail-width: clamp(38px, 3.2vw, 44px); --panel-width: 344px; --dock-gap: 6px;
   font: 13px/1.6 system-ui, sans-serif; color: var(--ink);
 }
 :host([style*="--dock-left"]) { right: auto; }
@@ -21,18 +21,21 @@
   box-shadow: 0 6px 20px #162a2322;
 }
 .dock {
-  display: flex; flex: none; flex-direction: column; align-items: center; gap: 4px;
-  width: var(--rail-width); padding: 6px 3px; border-radius: 999px;
+  display: flex; flex: none; flex-direction: column; align-items: center; gap: 3px;
+  width: var(--rail-width); padding: 4px 2px; border-radius: 999px;
 }
 .dock > button, .dock > select { border-radius: 999px; }
 .dock > select {
-  appearance: none; width: 36px; min-height: 25px; padding-inline: 0; text-align: center;
-  font-size: 12px; font-variant-numeric: tabular-nums;
+  appearance: none; width: calc(var(--rail-width) - 8px); min-height: 23px; padding-inline: 0; text-align: center;
+  font-size: 11px; font-variant-numeric: tabular-nums;
 }
-.dock > .main { width: 36px; height: 36px; padding: 0; }
+.dock > .main {
+  width: calc(var(--rail-width) - 6px); min-width: 0; min-height: 0; aspect-ratio: 1; padding: 0;
+}
+.dock > .main .playback-icon { width: 13px; height: 13px; }
 .dock > .main:disabled { cursor: default; opacity: .55; }
-.dock > .archive-toggle { width: 32px; min-height: 26px; }
-.chevron { width: 6px; height: 6px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; transform: rotate(45deg); }
+.dock > .archive-toggle { width: calc(var(--rail-width) - 10px); min-width: 0; min-height: 25px; }
+.chevron { width: 7px; height: 7px; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(45deg); }
 [aria-expanded="true"] .chevron { transform: rotate(225deg); }
 .header-actions { display: flex; gap: 5px; }
 .archive, iframe {
@@ -66,10 +69,9 @@ button:focus-visible, select:focus-visible, summary:focus-visible, ul:focus-visi
   @keyframes pulse { to { transform: scaleY(.45); } }
 }
 :host([data-dragging]) .grip { cursor: grabbing; background: var(--inset); }
-.playback-icon { display: inline-block; width: 12px; height: 12px; }
+.playback-icon { display: inline-block; width: 16px; height: 16px; }
 .playback-icon.play { background: currentColor; clip-path: polygon(12% 0, 95% 50%, 12% 100%); }
 .playback-icon.pause { border-inline: 3px solid currentColor; }
-.playback-icon.replay { border: 1.5px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; }
 iframe { display: block; height: 460px; }
 .history { display: flex; flex-direction: column; min-height: 0; padding: 9px 10px 6px; }
 header, .row-tools, .confirm { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
@@ -89,6 +91,7 @@ p { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .notice { padding: 0 8px 5px; max-height: 2.5em; overflow: auto; overflow-wrap: anywhere; }
 .row-tools { justify-content: flex-end; margin-top: 4px; }
 .row-tools button, header button { min-height: 26px; padding-block: 0; font-size: 12px; }
+.header-actions .settings-button { min-width: 34px; min-height: 32px; font-size: 19px; }
 .row-tools .record-play { display: inline-grid; place-items: center; min-width: 28px; }
 .confirm { flex: none; flex-wrap: wrap; justify-content: flex-end; padding-bottom: 8px; }
 .confirm p { flex-basis: 100%; }
@@ -97,6 +100,6 @@ p { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 :host([data-short-dock]) .dock { flex-direction: row; width: max-content; padding: 3px; }
 :host([data-short-dock]) .archive, :host([data-short-dock]) iframe {
   width: min(var(--panel-width), var(--dock-safe-width));
-  max-height: max(0px, calc(var(--dock-safe-height) - 46px));
+  max-height: max(0px, calc(var(--dock-safe-height) - var(--rail-width) - var(--dock-gap) - 2px));
 }
 :host([data-short-dock]) iframe { margin-block-start: var(--dock-gap); }

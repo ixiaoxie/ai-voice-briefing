@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Voice Briefing",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "将 ChatGPT 回复提炼成可以自动播报或逐轮点播的中文简报。",
   "permissions": ["storage"],
   "host_permissions": ["https://chatgpt.com/*"],

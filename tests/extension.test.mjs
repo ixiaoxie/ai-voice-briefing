@@ -193,6 +193,7 @@ test('鉴权错误可重试，自动播放被阻止后复用已生成的总结',
   await page.evaluate(() => { window.failure = null; window.blockAudio = true; });
   await button(page, '重试').click();
   await button(page, '点击播放').waitFor();
+  await page.getByRole('region', { name: 'AI 文本总结' }).getByText('简报：第一轮').waitFor();
   await page.evaluate(() => { window.blockAudio = false; });
   await button(page, '点击播放').click();
   await button(page, '暂停').waitFor();
@@ -256,7 +257,7 @@ test('浏览器语音失败后保留当轮总结，用正文重试', async t => 
   await page.evaluate(() => { window.speechError = true; });
   await button(page, '播放简报').click();
   await page.getByRole('alert').getByText('浏览器语音播放失败。请重试。').waitFor();
-  await page.getByRole('region', { name: 'AI 总结' }).getByText('简报：第一轮').waitFor();
+  await page.getByRole('region', { name: 'AI 文本总结' }).getByText('简报：第一轮').waitFor();
   assert.equal(await page.getByText('捕获详情').count(), 0);
   await page.evaluate(() => { window.speechError = false; });
   await button(page, '重试').click();
@@ -370,8 +371,11 @@ test('窄屏长列表在浮窗内部滚动，深浅主题均不遮住控制条',
 
 test('窄屏播放器避开 ChatGPT 输入框，拖动和输入框变高后仍可操作', async t => {
   const page = await fixture(t);
-  await page.setViewportSize({ width: 390, height: 640 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   const player = page.getByRole('region', { name: '语音简报播放器' });
+  const desktop = await player.boundingBox();
+  assert.ok(desktop.width <= 44);
+  await page.setViewportSize({ width: 390, height: 640 });
   await page.evaluate(() => {
     document.body.insertAdjacentHTML('beforeend',
       '<form id="test-compose" style="position:fixed;bottom:12px;left:12px;right:12px;height:90px"><textarea id="prompt-textarea" style="height:100%;width:100%"></textarea></form>');
@@ -384,7 +388,7 @@ test('窄屏播放器避开 ChatGPT 输入框，拖动和输入框变高后仍�
   await safe();
   const handle = player.getByRole('button', { name: '移动播放器' });
   const before = await player.boundingBox();
-  assert.ok(before.width <= 48 && before.x + before.width >= 380);
+  assert.ok(before.width <= 38 && before.width < desktop.width && before.x + before.width >= 380);
   const grip = await handle.boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();
@@ -423,13 +427,13 @@ test('内嵌播放器位于反馈栏之前，并与胶囊同步倍速和历史�
     return host?.nextElementSibling?.matches('[role="group"]');
   }, null, { timeout: 1500 });
   await cards.nth(0).getByRole('button', { name: '播放简报' }).click();
-  const progress = cards.nth(0).getByRole('progressbar');
-  await page.waitForFunction(() => document.querySelector('ai-voice-briefing').shadowRoot.querySelector('progress').value > 0);
+  const progress = cards.nth(0).getByRole('slider', { name: '语音播放进度' });
+  await page.waitForFunction(() => document.querySelector('ai-voice-briefing').shadowRoot.querySelector('input[type=range]').value > 0);
   await dock.getByRole('button', { name: '暂停', exact: true }).click();
   await cards.nth(0).getByRole('button', { name: '继续', exact: true }).waitFor();
-  const pausedProgress = await progress.getAttribute('value');
+  const pausedProgress = await progress.inputValue();
   await page.waitForTimeout(300);
-  assert.equal(await progress.getAttribute('value'), pausedProgress);
+  assert.equal(await progress.inputValue(), pausedProgress);
   await cards.nth(0).getByLabel('播放速度').selectOption('1.5');
   assert.equal(await dock.getByLabel('播放速度').inputValue(), '1.5');
   await dock.getByLabel('播放速度').selectOption('2');
@@ -445,6 +449,35 @@ test('内嵌播放器位于反馈栏之前，并与胶囊同步倍速和历史�
   assert.equal(await dock.getByRole('button', { name: '语音简报设置' }).count(), 0);
   await page.evaluate(() => { window.utterance.onend(); window.utterance.onend(); });
   await cards.nth(0).getByText('已生成', { exact: true }).waitFor();
-  assert.equal(await progress.getAttribute('value'), '1');
+  assert.equal(await progress.inputValue(), '100');
   assert.deepEqual(await page.evaluate(() => window.requests), ['第一轮。下一句。', '第二轮']);
+});
+
+test('拖动进度能跳过已读内容，暂停定位后由胶囊从新位置继续', async t => {
+  const page = await fixture(t, { body: turn('a', '开头先说明背景。中间核对数据。结尾给出下一步计划。') });
+  const inline = page.locator('ai-voice-briefing');
+  const dock = page.getByRole('region', { name: '语音简报播放器' });
+  await button(page, '播放简报').click();
+  await dock.getByRole('button', { name: '暂停', exact: true }).waitFor();
+  const slider = inline.getByRole('slider', { name: '语音播放进度' });
+  await slider.waitFor({ timeout: 1500 });
+  const box = await slider.boundingBox();
+  await page.mouse.move(box.x + 8, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .78, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForFunction(() => window.spoken.length === 2 && /计划/.test(window.utterance.text));
+  await dock.getByRole('button', { name: '暂停', exact: true }).click();
+  await slider.press('Home');
+  assert.equal(await page.evaluate(() => window.spoken.length), 2);
+  await dock.getByRole('button', { name: '继续', exact: true }).click();
+  await page.waitForFunction(() => window.spoken.length === 3 && window.utterance.text === '简报：开头先说明背景。');
+  await page.evaluate(() => { for (let i = 0; i < 3; i++) window.utterance.onend(); });
+  const replay = inline.getByRole('button', { name: '重播简报' });
+  await replay.locator('.playback-icon.play').waitFor();
+  await slider.press('End');
+  await replay.waitFor();
+  await replay.click();
+  await page.waitForFunction(() => window.spoken.length === 6 && window.utterance.text === '简报：开头先说明背景。');
+  assert.deepEqual(await page.evaluate(() => window.requests), ['开头先说明背景。中间核对数据。结尾给出下一步计划。']);
 });

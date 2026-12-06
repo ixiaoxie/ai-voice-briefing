@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { PlaybackProgress } from '../core/player';
 import type { PlaybackSpeed, Summary } from '../services/protocol';
@@ -16,6 +16,7 @@ interface CardView extends CardState {
 }
 interface Actions {
   select: () => void;
+  seek: (fraction: number) => void;
   speed: (speed: PlaybackSpeed) => void;
   history: () => void;
   settings: () => void;
@@ -38,7 +39,11 @@ function clock(seconds: number) {
   return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
 }
 
-function Timeline({ read, phase, estimate }: { read: CardView['progress']; phase: Phase; estimate?: number }) {
+function Timeline({ read, phase, estimate, seek }: {
+  read: CardView['progress']; phase: Phase; estimate?: number; seek?: Actions['seek'];
+}) {
+  const dragging = useRef(false);
+  const [draft, setDraft] = useState<number>();
   const [, tick] = useState(0);
   useEffect(() => {
     if (phase !== 'playing') return;
@@ -49,9 +54,31 @@ function Timeline({ read, phase, estimate }: { read: CardView['progress']; phase
   const elapsed = progress?.elapsed ?? 0;
   const seconds = progress?.duration ?? estimate;
   const duration = seconds === undefined ? undefined : Math.max(1, Math.ceil(seconds));
-  return <div className="timeline" title={phase === 'ready' && progress?.fraction === 1 ? '本次播放时长' : '浏览器语音的时长为估算值'}>
-    <progress aria-label="语音播放进度" value={progress?.fraction ?? 0} max={1} />
-    <span>{clock(progress?.fraction === 1 ? duration ?? elapsed : elapsed)} / {duration === undefined ? '–:––' : clock(duration)}</span>
+  const position = draft ?? progress?.fraction ?? 0;
+  const shownTime = draft !== undefined ? draft * (seconds ?? 0) :
+    progress?.fraction === 1 ? duration ?? elapsed : elapsed;
+  const total = duration === undefined ? '–:––' : clock(duration);
+  return <div className="timeline" title={seek ? '拖动进度条可跳到指定位置，实时合成语音的时间为估算值' : undefined}>
+    <input type="range" aria-label="语音播放进度" aria-valuetext={clock(shownTime) + ' / ' + total}
+      min={0} max={100} step={1} value={Math.round(position * 100)} disabled={!seek}
+      style={{ '--played': position * 100 + '%' } as CSSProperties}
+      onPointerDown={event => {
+        dragging.current = true;
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onChange={event => {
+        const next = Number(event.currentTarget.value) / 100;
+        if (dragging.current) setDraft(next);
+        else seek?.(next);
+      }}
+      onPointerUp={() => {
+        dragging.current = false;
+        if (draft !== undefined) seek?.(draft);
+        setDraft(undefined);
+      }}
+      onLostPointerCapture={() => { dragging.current = false; setDraft(undefined); }}
+    />
+    <span>{clock(shownTime)} / {total}</span>
   </div>;
 }
 
@@ -60,17 +87,21 @@ function Card({ state, handlers }: { state: CardView; handlers: Actions }) {
   const action = actions[phase];
   const status = phase === 'error' && summary ? '播放失败' : statuses[phase];
   return <>
-    {summary && <section className="summary" aria-label="AI 总结">
-      <strong className="title">{summary.title || 'AI 总结'}</strong>
+    {summary && <section className="summary" aria-label="AI 文本总结">
+      <div className="summary-heading">
+        <strong className="title">AI 文本总结</strong>
+        {summary.title && <span>{summary.title}</span>}
+      </div>
       <p className="copy">{summary.text}</p>
     </section>}
     <section className="player" aria-label="AI 语音简报" data-playing={phase === 'playing'} aria-current={current || undefined}>
       <div className="identity"><strong>AI 语音简报</strong><span title={current ? '当前播放所选回复' : undefined}>{current ? '当前回复' : '第 ' + turn + ' 轮'}</span></div>
       <button className="transport" type="button" aria-label={action ?? status} title={action ?? status} disabled={!action} onClick={handlers.select}>
-        {phase === 'error' ? <span aria-hidden="true">↻</span> : <PlaybackIcon action={phase === 'ready' ? '重播' : action ?? ''} />}
+        {phase === 'error' ? <span aria-hidden="true">↻</span> : <PlaybackIcon action={action ?? ''} />}
       </button>
       <Waveform />
-      <Timeline read={progress} phase={phase} estimate={summary ? Array.from(summary.text).length / (4 * speed) : undefined} />
+      <Timeline read={progress} phase={phase} estimate={summary ? Array.from(summary.text).length / (4 * speed) : undefined}
+        seek={summary && action ? handlers.seek : undefined} />
       <div className="tools">
         <SpeedSelect speed={speed} change={handlers.speed} />
         <button type="button" aria-label="历史记录" title="历史记录" onClick={handlers.history}><span aria-hidden="true">☷</span></button>

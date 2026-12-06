@@ -27,7 +27,7 @@ export function HistoryPanel({ records, activeId, action, settings, play, remove
     <header><strong>本会话总结</strong>
       <div className="header-actions">
         {!!records.length && <button type="button" onClick={() => setConfirm(true)}>清空本会话</button>}
-        <button type="button" aria-label="语音简报设置" title="语音简报设置" onClick={settings}>⚙</button>
+        <button className="settings-button" type="button" aria-label="语音简报设置" title="语音简报设置" onClick={settings}>⚙</button>
       </div>
     </header>
     {confirm && <div className="confirm">

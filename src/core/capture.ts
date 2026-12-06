@@ -21,6 +21,7 @@ interface Job extends CardState {
   request?: string;
   archiveId?: string;
   completed?: PlaybackProgress;
+  startAt?: number;
   archivedReply?: { key: string; revision: number };
   saveError?: string;
 }
@@ -180,6 +181,7 @@ export class CaptureController {
         if (job?.source && this.adapter.messages.extract(reply) !== job.source) this.discard(job);
         entry = { reply, view: createCard({
           select: () => this.select(reply.message),
+          seek: fraction => this.seek(reply.message, fraction),
           speed: speed => this.setSpeed(speed),
           history: () => this.panel?.openHistory(),
           settings: () => this.panel?.openSettings(),
@@ -215,6 +217,24 @@ export class CaptureController {
     this.enqueue(entry.reply, true);
   }
 
+  private seek(message: HTMLElement, fraction: number) {
+    const clicked = this.cards.get(message);
+    this.refresh();
+    const entry = this.cards.get(message);
+    if (!entry || entry !== clicked || !Number.isFinite(fraction)) return;
+    const job = this.visibleJob(entry.reply);
+    if (!job?.summary) return;
+    const position = Math.max(0, Math.min(1, fraction));
+    ++this.selectionRevision;
+    if (this.active?.job === job) {
+      this.active.player?.seek?.(position);
+      this.renderPlayer();
+    } else if (position !== 1 || job.completed?.fraction !== 1) {
+      this.cancelPlayback();
+      this.schedulePlayback(job, true, undefined, position);
+    }
+  }
+
   private enqueue(reply: ReadyReply, manual: boolean) {
     const key = keyOf(reply);
     const job = this.jobs.get(key) ?? { key, phase: 'idle' };
@@ -222,7 +242,8 @@ export class CaptureController {
     this.schedulePlayback(job, manual, reply);
   }
 
-  private schedulePlayback(job: Job, manual: boolean, reply?: ReadyReply) {
+  private schedulePlayback(job: Job, manual: boolean, reply?: ReadyReply, startAt?: number) {
+    job.startAt = startAt;
     this.queue = this.queue.filter(item => item !== job);
     if (manual) { this.last = job; this.queue.unshift(job); }
     else this.queue.push(job);
@@ -482,6 +503,8 @@ export class CaptureController {
     this.active = current;
     this.last = job;
     job.completed = undefined;
+    const startAt = job.startAt;
+    job.startAt = undefined;
     this.change(job, 'starting');
     const finish = (phase: CardState['phase'], error?: string) => {
       if (this.active !== current) return;
@@ -498,7 +521,7 @@ export class CaptureController {
         },
         blocked: () => finish('blocked'),
         error: message => finish('error', message),
-      }, this.speed);
+      }, this.speed, startAt);
     } catch { finish('error', '无法播放语音，请重试。'); }
   }
 

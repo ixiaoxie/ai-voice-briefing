@@ -16,6 +16,7 @@ export interface Player {
   resume(): void;
   stop(): void;
   progress?(): PlaybackProgress;
+  seek?(fraction: number): void;
   setSpeed?(speed: PlaybackSpeed): void;
 }
 
@@ -26,7 +27,7 @@ interface Events {
   error(message: string): void;
 }
 
-export function playBriefing(text: string, events: Events, speed: PlaybackSpeed = 1): Player {
+export function playBriefing(text: string, events: Events, speed: PlaybackSpeed = 1, position = 0): Player {
   let closed = false;
   let timer = 0;
   let dispose = () => {};
@@ -59,6 +60,7 @@ export function playBriefing(text: string, events: Events, speed: PlaybackSpeed 
   const remaining = new Array<number>(weights.length + 1);
   remaining[weights.length] = 0;
   for (let i = weights.length - 1; i >= 0; i--) remaining[i] = remaining[i + 1] + weights[i];
+  let offset = 0;
   let elapsed = 0;
   let segmentElapsed = 0;
   let segmentStart: number | undefined;
@@ -82,7 +84,8 @@ export function playBriefing(text: string, events: Events, speed: PlaybackSpeed 
   const speak = () => {
     if (closed || paused) return;
     if (index >= chunks.length) { end(); return; }
-    const utterance = new SpeechSynthesisUtterance(chunks[index]);
+    const text = offset ? Array.from(chunks[index]).slice(offset).join('') : chunks[index];
+    const utterance = new SpeechSynthesisUtterance(text);
     current = utterance;
     segmentRate = rate;
     utterance.rate = rate;
@@ -102,6 +105,7 @@ export function playBriefing(text: string, events: Events, speed: PlaybackSpeed 
       started = false;
       detach();
       index++;
+      offset = 0;
       speak();
     };
     utterance.onerror = event => {
@@ -112,7 +116,21 @@ export function playBriefing(text: string, events: Events, speed: PlaybackSpeed 
     timer = window.setTimeout(blocked, 4500);
     synth.speak(utterance);
   };
-  speak();
+  function locate(fraction: number) {
+    const target = Math.floor(remaining[0] * 4 * fraction) / 4;
+    index = 0;
+    while (index < chunks.length && target >= remaining[0] - remaining[index + 1]) index++;
+    offset = Math.round((target - (remaining[0] - remaining[index])) * 4);
+    elapsed = target / rate;
+    segmentRate = rate;
+    segmentElapsed = 0;
+    segmentStart = undefined;
+    started = false;
+  }
+  if (position) locate(position);
+  // Let the controller attach the player before handling a seek to the end.
+  if (position === 1) queueMicrotask(speak);
+  else speak();
   return {
     pause() { freeze(); paused = true; if (current) { clearTimeout(timer); synth.pause(); } },
     resume() {
@@ -127,13 +145,20 @@ export function playBriefing(text: string, events: Events, speed: PlaybackSpeed 
       // Let it finish so a rate change never rewinds the spoken text.
       rate = next;
     },
+    seek(fraction) {
+      if (closed) return;
+      if (detach()) synth.cancel();
+      locate(fraction);
+      if (index === chunks.length) end();
+      else speak();
+    },
     progress() {
       if (index >= chunks.length) return { elapsed, duration: elapsed, fraction: 1 };
       const spoken = segmentTime();
-      const left = Math.max(.25, weights[index] / segmentRate - spoken);
-      const current = elapsed + spoken;
-      const duration = current + left + remaining[index + 1] / rate;
-      return { elapsed: current, duration, fraction: current / duration };
+      const left = Math.max(.25, (weights[index] - offset / 4) / (current ? segmentRate : rate) - spoken);
+      const played = elapsed + spoken;
+      const duration = played + left + remaining[index + 1] / rate;
+      return { elapsed: played, duration, fraction: played / duration };
     },
     stop: close,
   };

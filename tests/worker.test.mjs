@@ -102,3 +102,22 @@ test('兼容带标题的摘要和纯文本模型，标题与播报正文分开',
   assert.equal(plain.summary.title, '纯文本简报');
   assert.equal(plain.summary.text, '纯文本简报。');
 });
+
+test('摘要 JSON 截断时改用纯文本重试，返回可显示和播报的正文', async () => {
+  for (const finishReason of ['length', undefined]) {
+    const calls = [];
+    const worker = fixture(async (_url, options) => {
+      const request = JSON.parse(options.body);
+      calls.push(request);
+      return calls.length === 1
+        ? Response.json({ choices: [{ finish_reason: finishReason, message: { content: '{"title":"复盘","text":"本轮总结还没写完' } }] })
+        : Response.json({ choices: [{ finish_reason: 'stop', message: { content: '先核对目标，再安排复盘。' } }] });
+    });
+    const result = await worker.dispatch({ type: 'generate', id: 'retry-format', text: '这是一段原回复' });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.summary.text, '先核对目标，再安排复盘。');
+    assert.equal(calls.length, 2);
+    assert.match(calls[1].messages[0].content, /只输出.*纯文本/);
+    assert.equal(calls[1].messages[1].content, calls[0].messages[1].content);
+  }
+});
